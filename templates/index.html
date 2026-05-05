@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Jarvis Webinterface</title>
+    <link rel="manifest" href="{{ url_for('static', filename='manifest.json') }}">
+    <meta name="theme-color" content="#121212">
+    <link rel="icon" href="{{ url_for('static', filename='icons/icon-192.png') }}">
+
+    <style>
+        body {
+            font-family: 'Segoe UI', sans-serif;
+            background: #121212;
+            color: white;
+            text-align: center;
+            padding: 20px;
+            max-width: 800px;
+            margin: 0 auto;
+        }
+
+        h1 {
+            color: #1e88e5;
+            margin-bottom: 30px;
+        }
+
+        #command-input {
+            width: 70%;
+            padding: 12px;
+            border: 2px solid #1e88e5;
+            border-radius: 8px;
+            background: #1e1e1e;
+            color: white;
+            font-size: 16px;
+            margin-bottom: 15px;
+        }
+
+        .btn-group {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
+        button {
+            background: #1e88e5;
+            color: white;
+            border: none;
+            padding: 12px 20px;
+            border-radius: 8px;
+            font-size: 16px;
+            cursor: pointer;
+            transition: all 0.3s;
+            min-width: 120px;
+        }
+
+        button:hover {
+            transform: scale(1.05);
+        }
+
+
+        #btn-on { background: #4CAF50; }
+        #btn-off { background: #F44336; }
+        #btn-blink { background: #FF9800; }
+        #btn-voice { background: #9C27B0; }
+
+        #feedback {
+            margin-top: 20px;
+            min-height: 24px;
+            color: #4caf50;
+            font-weight: bold;
+        }
+
+        .chart-container {
+            position: relative;
+            height: 300px;
+            width: 100%;
+        }
+
+        @media (max-width: 600px) {
+            .chart-container {
+                height: 220px;
+            }
+        }
+        @media (max-width: 600px) {
+            canvas {
+                height: 220px;
+            }
+        }
+    </style>
+
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+
+<body>
+    <h1>JARVIS Webinterface</h1>
+
+    <!-- Klimaanzeige -->
+    <div style="margin-bottom: 30px;">
+        <h2 style="color:#1e88e5;">🌡 Raumklima</h2>
+        <p>Temperatur: <strong>{{ temp if temp is not none else "?" }} °C</strong></p>
+        <p>Luftfeuchtigkeit: <strong>{{ hum if hum is not none else "?" }} %</strong></p>
+    </div>
+
+    <input type="text" id="command-input" placeholder="Befehl eingeben..." autocomplete="off">
+
+    <div class="btn-group">
+        <button id="btn-on">Licht AN</button>
+        <button id="btn-off">Licht AUS</button>
+        <button id="btn-blink">✨ Blinken</button>
+        <button id="btn-auto">Auto: AUS</button>
+    </div>
+
+    <hr>
+
+    <h2>📈 Verlauf</h2>
+
+    <div style="margin-bottom: 15px;">
+        <button onclick="loadLast24h()">Letzte 24h</button>
+        <input type="datetime-local" id="startDate">
+        <input type="datetime-local" id="endDate">
+        <button onclick="loadCustomRange()">Anzeigen</button>
+    </div>
+
+    <div class="chart-container">
+        <canvas id="historyChart"></canvas>
+    </div>
+
+    <div id="feedback"></div>
+
+<script>
+console.log("SCRIPT LOADED");
+let chart;
+
+/* ============================
+   Arduino Commands
+============================ */
+
+function sendCommand(cmd) {
+    document.getElementById("feedback").textContent = "";
+
+    fetch("/api/command", {
+        method: "POST",
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `command=${encodeURIComponent(cmd)}`
+    })
+    .then(response => response.json())
+    .then(data => {
+        document.getElementById("feedback").textContent =
+            data.message || data.error;
+    })
+    .catch(() => {
+        document.getElementById("feedback").textContent =
+            "Fehler bei der Verbindung";
+    });
+}
+
+document.getElementById("btn-on")
+    .addEventListener("click", () => sendCommand("licht an"));
+
+document.getElementById("btn-off")
+    .addEventListener("click", () => sendCommand("licht aus"));
+
+document.getElementById("btn-blink")
+    .addEventListener("click", () => sendCommand("blink"));
+
+document.getElementById("command-input")
+    .addEventListener("keypress", (e) => {
+        if (e.key === "Enter") {
+            const cmd = e.target.value.trim();
+            if (cmd) sendCommand(cmd);
+        }
+    });
+
+/* ============================
+   History Chart
+============================ */
+
+async function fetchHistory(start, end) {
+    let url = "/api/history";
+
+    if (start && end) {
+        url += `?start=${start}&end=${end}`;
+    }
+
+    const response = await fetch(url, { credentials: "same-origin" });
+    return await response.json();
+}
+
+function createChart(labels, temps, hums) {
+    const ctx = document.getElementById("historyChart").getContext("2d");
+
+    if (chart) chart.destroy();
+
+    chart = new Chart(ctx, {
+        type: "line",
+        data: {
+            labels: labels,
+            datasets: [
+                {
+                    label: "Temperatur (°C)",
+                    data: temps,
+                    borderWidth: 2,
+                    tension: 0.2,
+                    yAxisID: "yTemp"
+                },
+                {
+                    label: "Luftfeuchtigkeit (%)",
+                    data: hums,
+                    borderWidth: 2,
+                    tension: 0.2,
+                    yAxisID: "yHum"
+                }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+
+            plugins: {
+                legend: {
+                    labels: {
+                        font: {
+                            size: window.innerWidth < 600 ? 10 : 14
+                        }
+                    }
+                }
+            },
+
+            scales: {
+                x: {
+                    ticks: {
+                        maxTicksLimit: window.innerWidth < 600 ? 4 : 12,
+                        autoSkip: true,
+                        maxRotation: 0,
+                        minRotation: 0,
+                        font: {
+                            size: window.innerWidth < 600 ? 8 : 12
+                        }
+                    }
+                },
+
+                yTemp: {
+                    type: "linear",
+                    position: "left"
+                },
+
+                yHum: {
+                    type: "linear",
+                    position: "right",
+                    grid: {
+                        drawOnChartArea: false
+                    }
+                }
+            }
+        }
+});
+}
+
+function renderChart(data) {
+    console.log("DATA:", data);
+
+    if (!data.length) return;
+
+    const labels = data.map(d => {
+        const date = new Date(d.timestamp * 1000);
+        return date.toLocaleString();
+    });
+
+    const temps = data.map(d => d.temperature);
+    const hums = data.map(d => d.humidity);
+
+    createChart(labels, temps, hums);
+}
+
+async function loadLast24h() {
+    const end = new Date();
+    const start = new Date(end.getTime() - 24 * 60 * 60 * 1000);
+
+    const data = await fetchHistory(
+        Math.floor(start.getTime() / 1000),
+        Math.floor(end.getTime() / 1000)
+    );
+
+    renderChart(data);
+}
+
+async function loadCustomRange() {
+    const startInput = document.getElementById("startDate").value;
+    const endInput = document.getElementById("endDate").value;
+
+    if (!startInput || !endInput) return;
+
+    const data = await fetchHistory(
+        Math.floor(new Date(startInput).getTime() / 1000),
+        Math.floor(new Date(endInput).getTime() / 1000)
+    );
+
+    renderChart(data);
+}
+let autoEnabled = false;
+
+async function loadStatus() {
+    const response = await fetch("/api/status");
+    const data = await response.json();
+
+    autoEnabled = data.auto_mode;
+    updateAutoButton();
+}
+
+function updateAutoButton() {
+    const btn = document.getElementById("btn-auto");
+
+    if (autoEnabled) {
+        btn.textContent = "🟢 Auto: AN";
+        btn.style.background = "#4CAF50";
+    } else {
+        btn.textContent = "🔴 Auto: AUS";
+        btn.style.background = "#F44336";
+    }
+}
+
+document.getElementById("btn-auto").addEventListener("click", () => {
+
+    if (autoEnabled) {
+        sendCommand("automode_off");
+        autoEnabled = false;
+    } else {
+        sendCommand("automode_on");
+        autoEnabled = true;
+    }
+
+    updateAutoButton();
+});
+/* ============================
+   Auto Load
+============================ */
+
+window.addEventListener("load", function() {
+    loadStatus();
+    loadLast24h();
+    setInterval(function() {
+        loadLast24h();
+    }, 30000);
+});
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/static/service-worker.js');
+}
+</script>
+
+</body>
+</html>
