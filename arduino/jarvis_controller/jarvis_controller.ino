@@ -172,9 +172,9 @@ void loop() {
     currentTmp = dht.readTemperature();
 
     if (!isnan(currentTmp) && !isnan(h)) {
-      Serial.print("TEMP: ");
+      Serial.print("DATA:");
       Serial.print(currentTmp);
-      Serial.print("; HUM: ");
+      Serial.print(",");
       Serial.println(h);
     }
   }

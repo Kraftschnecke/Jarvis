@@ -92,39 +92,39 @@ def read_sensor_loop():
 
     while True:
         try:
-            if arduino.in_waiting:
-                line = arduino.readline().decode("utf-8").strip()
+            line = arduino.readline().decode("utf-8").strip()
+            print("RAW:", line)  # DEBUG
 
-                if "TEMP:" in line and "HUM:" in line:
-                    try:
-                        parts = line.replace("TEMP:", "").replace("HUM:", "").split(";")
-                        temperature = float(parts[0].strip())
-                        humidity = float(parts[1].strip())
+            if line.startswith("DATA:"):
+                try:
+                    data = line.replace("DATA:", "")
+                    temp, hum = data.split(",")
 
-                        logging.debug(
-                            f"Gelesen: Temp={temperature}°C, Feuchte={humidity}%"
+                    temperature = float(temp)
+                    humidity = float(hum)
+
+                    print(f"✅ Parsed: {temperature}°C | {humidity}%")
+
+                    # --- DB speichern ---
+                    current_time = time.time()
+
+                    if current_time - last_db_save >= 180:
+                        conn = sqlite3.connect("jarvis.db")
+                        cursor = conn.cursor()
+
+                        cursor.execute(
+                            "INSERT INTO sensor_data (timestamp, temperature, humidity) VALUES (?, ?, ?)",
+                            (int(time.time()), temperature, humidity),
                         )
 
-                        # --- Alle 5 Minuten in DB speichern ---
-                        current_time = time.time()
+                        conn.commit()
+                        conn.close()
 
-                        if current_time - last_db_save >= 180:
-                            conn = sqlite3.connect("jarvis.db")
-                            cursor = conn.cursor()
+                        last_db_save = current_time
+                        logging.info("Sensorwert in Datenbank gespeichert.")
 
-                            cursor.execute(
-                                "INSERT INTO sensor_data (timestamp, temperature, humidity) VALUES (?, ?, ?)",
-                                (int(time.time()), temperature, humidity),
-                            )
-
-                            conn.commit()
-                            conn.close()
-
-                            last_db_save = current_time
-                            logging.info("Sensorwert in Datenbank gespeichert.")
-
-                    except ValueError:
-                        logging.warning(f"Fehler beim Parsen: {line}")
+                except ValueError:
+                    logging.warning(f"Fehler beim Parsen: {line}")
 
         except Exception as e:
             logging.error(f"Fehler beim Lesen der seriellen Daten: {e}")
@@ -140,6 +140,15 @@ sensor_thread.start()
 def home():
     return render_template("index.html", temp=temperature, hum=humidity)
 
+
+@app.route("/api/data")
+def get_data():
+    return jsonify({
+        "temperature": temperature,
+        "humidity": humidity,
+    })
+
+
 @app.route("/api/command", methods=["POST"])
 @requires_auth
 def handle_command():
@@ -153,13 +162,16 @@ def handle_command():
     if "licht an" in command:
         arduino.write(b"on\n")
         return jsonify({"message": "Licht an!"})
+
     elif "licht aus" in command:
         arduino.write(b"off\n")
         return jsonify({"message": "Licht aus!"})
+
     elif "blink" in command:
         arduino.write(b"blink\n")
         time.sleep(1)
         return jsonify({"message": "LED blinkt!"})
+
     elif "automode_on" in command:
         arduino.write(b"automode_on\n")
         auto_mode = True
@@ -169,6 +181,7 @@ def handle_command():
         arduino.write(b"automode_off\n")
         auto_mode = False
         return jsonify({"message": "Auto-Modus deaktiviert", "auto_mode": False})
+
     else:
         return jsonify({"error": "Unbekannter Befehl"}), 400
     

@@ -100,8 +100,8 @@
     <!-- Klimaanzeige -->
     <div style="margin-bottom: 30px;">
         <h2 style="color:#1e88e5;">🌡 Raumklima</h2>
-        <p>Temperatur: <strong>{{ temp if temp is not none else "?" }} °C</strong></p>
-        <p>Luftfeuchtigkeit: <strong>{{ hum if hum is not none else "?" }} %</strong></p>
+        <p>Temperatur: <strong><span id="temp">{{ temp if temp is not none else "?" }}</span> °C</strong></p>
+        <p>Luftfeuchtigkeit: <strong><span id="hum">{{ hum if hum is not none else "?" }}</span> %</strong></p>
     </div>
 
     <input type="text" id="command-input" placeholder="Befehl eingeben..." autocomplete="off">
@@ -348,6 +348,22 @@ window.addEventListener("load", function() {
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/static/service-worker.js');
 }
+
+function updateLiveData() {
+    fetch('/api/data')
+        .then(res => res.json())
+        .then(data => {
+            document.getElementById('temp').innerText = data.temperature ?? '?';
+            document.getElementById('hum').innerText = data.humidity ?? '?';
+        })
+        .catch(err => console.error("Live Fehler:", err));
+}
+
+// alle 2 Sekunden updaten
+setInterval(updateLiveData, 2000);
+
+// direkt beim Laden einmal ausführen
+updateLiveData();
 </script>
 
 </body>
